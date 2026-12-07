@@ -20,16 +20,21 @@ jobs:
     name: Build Nethsara AI Studio APK
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        working-directory: Nethsara-AI-Studio-Android
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
+          cache-dependency-path: Nethsara-AI-Studio-Android/**/gradle-wrapper.properties
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -44,8 +49,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Check Project Files
+        run: |
+          echo "Checking Android project..."
+          ls -la
+          test -f gradlew
+          test -f settings.gradle.kts -o -f settings.gradle
+
       - name: Grant Gradle Permissions
-        run: chmod +x ./gradlew
+        run: chmod +x gradlew
 
       - name: Verify Gradle
         run: ./gradlew --version
@@ -61,7 +73,8 @@ jobs:
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK file not found!"
+            echo "APK NOT FOUND!"
+            find . -name "*.apk"
             exit 1
           fi
 
@@ -72,6 +85,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Nethsara-AI-Studio-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: Nethsara-AI-Studio-Android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
