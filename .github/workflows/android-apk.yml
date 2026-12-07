@@ -37,7 +37,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      # 4. Locate and Extract Uploaded ZIP
+      # 4. Extract Uploaded ZIP
       - name: Extract Android Project ZIP
         shell: bash
         run: |
@@ -49,26 +49,27 @@ jobs:
             -maxdepth 1 \
             -type f \
             -iname "*.zip" \
-            | head -n 1)
+            -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found in repository root!"
+            echo "ERROR: ZIP file not found!"
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP_FILE"
+          echo "ZIP FILE: $ZIP_FILE"
 
           unzip -q "$ZIP_FILE" -d "${RUNNER_TEMP}/project"
 
           echo "ZIP extracted successfully."
 
           GRADLEW=$(find "${RUNNER_TEMP}/project" \
-            -type f -name "gradlew" | head -n 1)
+            -type f \
+            -name "gradlew" \
+            -print -quit)
 
           if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew not found inside ZIP!"
-            echo "ZIP structure:"
-            find "${RUNNER_TEMP}/project" -maxdepth 4 -type f
+            echo "ERROR: gradlew not found!"
+            find "${RUNNER_TEMP}/project" -maxdepth 5 -type f
             exit 1
           fi
 
@@ -78,7 +79,7 @@ jobs:
 
           chmod +x "$GRADLEW"
 
-          echo "Android project located at: $PROJECT_DIR"
+          echo "PROJECT DIRECTORY: $PROJECT_DIR"
 
       # 5. Generate Debug Keystore
       - name: Generate Debug Keystore
@@ -86,10 +87,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ ! -f "$PROJECT_DIR/debug.keystore" ]; then
+          KEYSTORE="${RUNNER_TEMP}/project/debug.keystore"
 
+          mkdir -p "$(dirname "$KEYSTORE")"
+
+          if [ ! -f "$KEYSTORE" ]; then
             keytool -genkeypair -v \
-              -keystore "$PROJECT_DIR/debug.keystore" \
+              -keystore "$KEYSTORE" \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
@@ -97,15 +101,26 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-
           fi
 
-          echo "Debug keystore ready."
+          # Also copy to Gradle project directory if needed
+          if [ "$PROJECT_DIR" != "${RUNNER_TEMP}/project" ]; then
+            cp "$KEYSTORE" "$PROJECT_DIR/debug.keystore"
+          fi
+
+          if [ ! -f "$KEYSTORE" ]; then
+            echo "ERROR: Keystore generation failed!"
+            exit 1
+          fi
+
+          echo "Keystore generated successfully."
+          ls -lh "$KEYSTORE"
 
       # 6. Accept Android SDK Licenses
       - name: Accept Android SDK Licenses
         shell: bash
         run: |
+          set -e
           yes | sdkmanager --licenses || true
 
       # 7. Build Debug APK
@@ -128,24 +143,20 @@ jobs:
         run: |
           set -euo pipefail
 
-          APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
-
-          if [ ! -d "$APK_DIR" ]; then
-            echo "ERROR: APK output directory not found!"
-            exit 1
-          fi
-
-          APK_FILE=$(find "$APK_DIR" \
-            -maxdepth 1 \
+          APK_FILE=$(find "$PROJECT_DIR" \
             -type f \
-            -name "*.apk" | head -n 1)
+            -path "*/build/outputs/apk/debug/*.apk" \
+            -print -quit)
 
           if [ -z "$APK_FILE" ]; then
-            echo "ERROR: APK file was not generated!"
+            echo "ERROR: APK was not generated!"
             exit 1
           fi
 
+          echo "================================"
           echo "APK BUILD SUCCESSFUL!"
+          echo "================================"
+
           ls -lh "$APK_FILE"
 
       # 9. Upload APK
@@ -153,6 +164,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Nethsara-AI-Studio-APK
-          path: ${{ runner.temp }}/project/**/app/build/outputs/apk/debug/*.apk
+          path: ${{ runner.temp }}/project/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
