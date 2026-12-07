@@ -1,80 +1,135 @@
 name: Nethsara AI Studio APK Build
 
 on:
-workflow_dispatch:
-push:
-branches:
-- main
-- master
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
 
 permissions:
-contents: read
+  contents: read
 
 jobs:
-build:
-name: Build APK
-runs-on: ubuntu-latest
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
 
-steps:
-  - name: Checkout
-    uses: actions/checkout@v4
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-  - name: Find and Extract ZIP
-    id: project
-    run: |
-      ZIP=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+      - name: Find and Extract ZIP
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      if [ -z "$ZIP" ]; then
-        echo "ERROR: ZIP not found"
-        exit 1
-      fi
+          ZIP=$(find "$GITHUB_WORKSPACE" \
+            -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
-      mkdir -p "$RUNNER_TEMP/nethsara-project"
-      unzip -q "$ZIP" -d "$RUNNER_TEMP/nethsara-project"
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Project ZIP not found!"
+            exit 1
+          fi
 
-      GRADLE_FILE=$(find "$RUNNER_TEMP/nethsara-project" -type f -name gradlew | head -n 1)
+          echo "Found ZIP: $ZIP"
 
-      if [ -z "$GRADLE_FILE" ]; then
-        echo "ERROR: gradlew not found"
-        exit 1
-      fi
+          mkdir -p "$RUNNER_TEMP/project"
 
-      PROJECT_DIR=$(dirname "$GRADLE_FILE")
-      echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/project"
 
-      echo "Project found:"
-      ls -la "$PROJECT_DIR"
+          GRADLE_FILE=$(find "$RUNNER_TEMP/project" \
+            -type f -name gradlew | head -n 1)
 
-  - name: Setup JDK 17
-    uses: actions/setup-java@v5
-    with:
-      distribution: temurin
-      java-version: '17'
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "ERROR: gradlew not found!"
+            exit 1
+          fi
 
-  - name: Setup Android SDK
-    uses: android-actions/setup-android@v4
-    with:
-      packages: ''
+          PROJECT_DIR=$(dirname "$GRADLE_FILE")
 
-  - name: Install Android SDK Packages
-    run: |
-      sdkmanager "platform-tools"
-      sdkmanager "platforms;android-36"
-      sdkmanager "build-tools;36.0.0"
+          if [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "ERROR: Gradle wrapper JAR missing!"
+            exit 1
+          fi
 
-  - name: Setup Gradle
-    uses: gradle/actions/setup-gradle@v4
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-  - name: Build APK
-    working-directory: ${{ steps.project.outputs.project_dir }}
-    run: |
-      chmod +x gradlew
-      ./gradlew clean assembleDebug --stacktrace
+          echo "PROJECT READY"
+          ls -la "$PROJECT_DIR"
 
-  - name: Upload APK
-    uses: actions/upload-artifact@v4
-    with:
-      name: Nethsara-AI-Studio-APK
-      path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
-      if-no-files-found: error
-      retention-days: 14
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+              -name sdkmanager -type f | head -n 1)
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found!"
+            exit 1
+          fi
+
+          echo "SDK Manager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" "platform-tools"
+          "$SDKMANAGER" "platforms;android-36"
+          "$SDKMANAGER" "build-tools;36.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          chmod +x gradlew
+
+          ./gradlew --version
+
+          ./gradlew clean assembleDebug \
+            --no-daemon \
+            --stacktrace
+
+      - name: Verify APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated!"
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nethsara-AI-Studio-APK
+          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
