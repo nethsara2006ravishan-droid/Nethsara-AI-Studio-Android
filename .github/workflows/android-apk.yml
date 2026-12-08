@@ -1,4 +1,4 @@
-name: Build APK
+name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -15,18 +15,19 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+
       # 1. Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Java
-      - name: Set up JDK 17
+      # 2. Setup Java
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Extract ZIP and locate project
+      # 3. Extract Project ZIP
       - name: Extract Android Project
         shell: bash
         run: |
@@ -37,11 +38,11 @@ jobs:
           ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)
 
           if [ -n "$ZIP_FILE" ]; then
-            echo "Found ZIP: $ZIP_FILE"
+            echo "Extracting: $ZIP_FILE"
             unzip -q "$ZIP_FILE" -d project
             ROOT="project"
           else
-            echo "No ZIP found. Checking repository files."
+            echo "Using repository files"
             ROOT="."
           fi
 
@@ -51,8 +52,7 @@ jobs:
             -print -quit)
 
           if [ -z "$GRADLE_FILE" ]; then
-            echo "ERROR: gradlew not found in extracted project!"
-            find "$ROOT" -maxdepth 3 -type f | head -100
+            echo "ERROR: gradlew not found"
             exit 1
           fi
 
@@ -60,50 +60,54 @@ jobs:
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project directory: $PROJECT_DIR"
-
           chmod +x "$GRADLE_FILE"
 
-          test -f "$PROJECT_DIR/settings.gradle.kts" -o \
-               -f "$PROJECT_DIR/settings.gradle"
+          echo "Project located at: $PROJECT_DIR"
 
-          test -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar"
-
-      # 4. Android SDK
-      - name: Setup Android SDK
+      # 4. Generate Missing Debug Keystore
+      - name: Generate Debug Keystore
+        working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         run: |
           set -e
 
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          if [ ! -f "debug.keystore" ]; then
 
-          echo "Android SDK: $SDK"
+            echo "Generating Android Debug Keystore..."
 
-          SDKMANAGER=$(find "$SDK/cmdline-tools" \
-            -type f -name sdkmanager 2>/dev/null \
-            | sort -V | tail -n 1)
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: Android sdkmanager not found"
-            exit 1
+          else
+            echo "Debug Keystore already exists."
           fi
 
-          "$SDKMANAGER" \
-            --sdk_root="$SDK" \
-            --install \
-            "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
+          test -f debug.keystore
 
-      # 5. Build APK
+          echo "Debug Keystore ready!"
+
+      # 5. Verify Gradle
+      - name: Verify Gradle Wrapper
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          test -f gradlew
+          test -f gradle/wrapper/gradle-wrapper.jar
+          chmod +x gradlew
+
+      # 6. Build APK
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          chmod +x ./gradlew
+          ./gradlew --no-daemon clean assembleDebug --stacktrace
 
-          ./gradlew --no-daemon clean assembleDebug
-
-      # 6. Upload APK
+      # 7. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
