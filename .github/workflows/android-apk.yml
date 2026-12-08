@@ -1,169 +1,113 @@
-name: Nethsara AI Studio APK Build
+name: Build Android Debug APK
 
 on:
   push:
-    branches:
-      - main
-      - master
-
+    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: nethsara-android-build
-  cancel-in-progress: false
-
 jobs:
-  build:
-    name: Build Android APK
+  build-apk:
+    name: Build APK
     runs-on: ubuntu-latest
 
     steps:
-
-      # 1. Checkout Repository
-      - name: Checkout Repository
+      # 1. Checkout Project
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Setup JDK 17
-      - name: Setup JDK 17
-        uses: actions/setup-java@v5
+      # 2. Setup Java 17
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       # 3. Setup Android SDK
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      # 4. Extract Uploaded ZIP
-      - name: Extract Android Project ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          mkdir -p "${RUNNER_TEMP}/project"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 
-          ZIP_FILE=$(find "$GITHUB_WORKSPACE" \
-            -maxdepth 1 \
-            -type f \
-            -iname "*.zip" \
-            -print -quit)
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found!"
-            exit 1
+          echo "Android SDK: $SDK_ROOT"
+
+          # Check required SDK packages
+          MISSING=0
+
+          if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+            echo "Android 36 platform missing"
+            MISSING=1
           fi
 
-          echo "ZIP FILE: $ZIP_FILE"
+          if [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            echo "Build Tools 36.0.0 missing"
+            MISSING=1
+          fi
 
-          unzip -q "$ZIP_FILE" -d "${RUNNER_TEMP}/project"
+          if [ ! -d "$SDK_ROOT/platform-tools" ]; then
+            echo "Platform Tools missing"
+            MISSING=1
+          fi
 
-          echo "ZIP extracted successfully."
+          # Install only missing packages
+          if [ "$MISSING" -eq 1 ]; then
 
-          GRADLEW=$(find "${RUNNER_TEMP}/project" \
-            -type f \
-            -name "gradlew" \
-            -print -quit)
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
+              -type f -name sdkmanager 2>/dev/null \
+              | sort -V | tail -n 1)
 
-          if [ -z "$GRADLEW" ]; then
+            if [ -z "$SDKMANAGER" ]; then
+              echo "ERROR: sdkmanager not found"
+              exit 1
+            fi
+
+            yes | "$SDKMANAGER" \
+              --sdk_root="$SDK_ROOT" \
+              --licenses || true
+
+            "$SDKMANAGER" \
+              --sdk_root="$SDK_ROOT" \
+              --install \
+              "platform-tools" \
+              "platforms;android-36" \
+              "build-tools;36.0.0"
+
+          else
+            echo "All required Android SDK packages already installed."
+          fi
+
+      # 4. Verify Gradle Wrapper
+      - name: Verify Gradle Wrapper
+        run: |
+          if [ ! -f "./gradlew" ]; then
             echo "ERROR: gradlew not found!"
-            find "${RUNNER_TEMP}/project" -maxdepth 5 -type f
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$GRADLEW")
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          chmod +x "$GRADLEW"
-
-          echo "PROJECT DIRECTORY: $PROJECT_DIR"
-
-      # 5. Generate Debug Keystore
-      - name: Generate Debug Keystore
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          KEYSTORE="${RUNNER_TEMP}/project/debug.keystore"
-
-          mkdir -p "$(dirname "$KEYSTORE")"
-
-          if [ ! -f "$KEYSTORE" ]; then
-            keytool -genkeypair -v \
-              -keystore "$KEYSTORE" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-          # Also copy to Gradle project directory if needed
-          if [ "$PROJECT_DIR" != "${RUNNER_TEMP}/project" ]; then
-            cp "$KEYSTORE" "$PROJECT_DIR/debug.keystore"
-          fi
-
-          if [ ! -f "$KEYSTORE" ]; then
-            echo "ERROR: Keystore generation failed!"
+          if [ ! -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "ERROR: Gradle wrapper JAR missing!"
             exit 1
           fi
-
-          echo "Keystore generated successfully."
-          ls -lh "$KEYSTORE"
-
-      # 6. Accept Android SDK Licenses
-      - name: Accept Android SDK Licenses
-        shell: bash
-        run: |
-          set -e
-          yes | sdkmanager --licenses || true
-
-      # 7. Build Debug APK
-      - name: Build Debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cd "$PROJECT_DIR"
 
           chmod +x ./gradlew
 
-          ./gradlew assembleDebug \
-            --no-daemon \
-            --stacktrace
-
-      # 8. Verify APK
-      - name: Verify APK
-        shell: bash
+      # 5. Build APK
+      - name: Build Debug APK
         run: |
-          set -euo pipefail
+          ./gradlew --no-daemon clean assembleDebug --stacktrace
 
-          APK_FILE=$(find "$PROJECT_DIR" \
-            -type f \
-            -path "*/build/outputs/apk/debug/*.apk" \
-            -print -quit)
-
-          if [ -z "$APK_FILE" ]; then
-            echo "ERROR: APK was not generated!"
-            exit 1
-          fi
-
-          echo "================================"
-          echo "APK BUILD SUCCESSFUL!"
-          echo "================================"
-
-          ls -lh "$APK_FILE"
-
-      # 9. Upload APK
-      - name: Upload APK
+      # 6. Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Nethsara-AI-Studio-APK
-          path: ${{ runner.temp }}/project/**/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
