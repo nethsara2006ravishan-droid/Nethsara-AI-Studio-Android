@@ -1,0 +1,6 @@
+{
+  "name": "Nethsara AI Studio",
+  "description": "Mobile-first AI App Development Studio combining Gemini AI code generation, a native code editor, sandboxed live web preview, GitHub repository management, and GitHub Actions Android APK building.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
